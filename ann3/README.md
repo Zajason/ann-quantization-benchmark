@@ -1,0 +1,85 @@
+# ANN3: vector quantization vs. graph indexes (FAISS)
+
+This project benchmarks exact Flat search, HNSW, SQ, PQ, IVF-PQ, RaBitQ, and binary quantization with re-ranking. It runs on SIFT1M, GloVe-100, and an AG News text-embedding dataset, and reports recall, QPS, tail latency, memory, and build cost.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt          # faiss-cpu 1.16.1 (includes RaBitQ)
+python run_graph.py --dataset random     # works without any download
+./download_data.sh                       # SIFT + GloVe (+ AG News if AGNEWS_URL is set)
+python run_sqpq.py --dataset sift --subset 100000
+./run_all.sh                             # final overnight run, then plots
+```
+
+Docker (the final run uses this):
+
+```bash
+docker build -t ann3 .
+docker run --rm -v "$PWD/data:/data" -v "$PWD/results:/app/results" ann3
+```
+
+Every script takes `--dataset {sift,glove,agnews,random}`, `--subset N`, `--threads` (search, default 1), `--build-threads` (default all cores), `--n-latency N` and `--out`.
+
+## Layout and owners
+
+| File | Owner | Purpose |
+|---|---|---|
+| `common.py` | A | Shared contract (see below) |
+| `Dockerfile`, `requirements.txt`, `download_data.sh` | A | Environment and data |
+| `run_graph.py` | A | Flat and HNSW |
+| `run_sqpq.py` | B | SQ, PQ and IVF-PQ |
+| `rerank.py` | B | Two-stage search: fetch `rerank_k` candidates, then re-score them exactly |
+| `run_rabitq_binary.py` | C | RaBitQ, IVF-RaBitQ, and binary (Hamming) search with re-ranking |
+| `run_all.sh`, `plots.py` | A | Overnight run and figures |
+| `results/` | — | One CSV per script, plus `plots/` |
+
+## The shared contract (`common.py`)
+
+```python
+load_dataset(name, subset=None) -> (base, queries, gt, metric)
+recall_at_k(I, gt, k=10) -> float
+measure_build(build_fn) -> (index, build_seconds, peak_rss_mb)
+index_size_mb(index) -> float                    # via faiss.serialize_index
+measure_search(index, queries, k=10, threads=1) -> (I, qps, p50_ms, p95_ms, p99_ms)
+save_row(csv_path, **fields)                     # appends one row
+```
+
+- glove and agnews are L2-normalized and use inner product (`metric='ip'`). sift uses `'l2'`.
+- `subset=N` keeps the first N base vectors and recomputes exact ground truth, which is cached in `data/`.
+- `name='random'` returns synthetic data, so the code can be developed without any downloads.
+- `qps` comes from one batched search. The latency percentiles come from a loop that searches one query at a time.
+- `peak_rss_mb` is the peak memory of the whole process during the build, and it includes the loaded dataset.
+- `measure_search` accepts anything that has `.search(x, k)`, so `rerank.Reranker` is timed end to end.
+- Extra helpers (not part of the contract): `sweep()` builds one index and saves one row per search setting; `fmt_params()` and `common_args()`.
+
+### Results columns (every CSV)
+
+`dataset, method, factory, build_params, search_params, rerank_k, threads, recall10, qps, p50_ms, p95_ms, p99_ms, bytes_per_vector, index_mb, build_s, peak_rss_mb`
+
+`save_row` rejects unknown columns, so every CSV keeps the same format.
+
+## Datasets
+
+| Name | Source | Dim | Metric |
+|---|---|---|---|
+| sift | ann-benchmarks `sift-128-euclidean.hdf5` | 128 | L2 |
+| glove | ann-benchmarks `glove-100-angular.hdf5` | 100 | IP (normalized) |
+| agnews | **TODO: pick the file** (HDF5 with `train`/`test`/`neighbors`), set `AGNEWS_URL` | 384–1024 | IP (normalized) |
+
+## Decisions
+
+- FAISS version: `faiss-cpu==1.16.1` (pip). It includes `IndexRaBitQ` and `IndexIVFRaBitQ`.
+- Final overnight machine: **TODO** (the one with the most RAM, ideally 16 GB or more).
+
+## Section A: environment, Flat, HNSW
+
+_TODO (A)_
+
+## Section B: SQ, PQ, IVF-PQ, re-ranking
+
+_TODO (B)_. `run_sqpq.py` is a skeleton with one working config per family. Extend the grids.
+
+## Section C: RaBitQ and binary quantization
+
+_TODO (C)_. `run_rabitq_binary.py` is a skeleton. Binary codes are the sign of a seeded random rotation (`SignBinarizer`). Check the RaBitQ `qb` and factory options.
