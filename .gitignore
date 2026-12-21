@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 ann3/data/
 ann3/results/*.log
+ann3/*.log

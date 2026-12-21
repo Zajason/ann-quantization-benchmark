@@ -100,3 +100,18 @@ On the SIFT 100k subset:
 - M=32 reached higher recall at the same efSearch, but was slower per query and had a larger index. This is the memory and speed versus accuracy trade-off that M controls.
 
 On random data, HNSW recall was much lower (0.22–0.97). Uniform random vectors have no cluster structure, so "closer neighbours lead towards the query" works poorly. That is why HNSW is evaluated on real datasets like SIFT, GloVe and Yahoo MiniLM.
+
+
+### What do the SIFT 100k results show about the recall–speed trade-off of HNSW, and how do M and efConstruction shift it?
+
+On a 100,000-vector subset of SIFT (1,000 queries, recall@10, one search thread), exact Flat search reached recall 1.000 at about 1,770 QPS. Every HNSW configuration traced a curve as efSearch grew from 16 to 512: recall rose, and QPS fell roughly in proportion to efSearch. HNSW reaches high recall long before it has to look at a large part of the data.
+
+- **efSearch** is the main knob. For M=16, efConstruction=200: efSearch 16 gave recall 0.875 at 26,000 QPS, efSearch 32 gave 0.956 at 15,700 QPS, and efSearch 128 gave 0.998 at 4,900 QPS. Recall reached 1.000 at efSearch 256.
+- **efConstruction 200 vs 100** gave about +0.01 recall at the same efSearch (0.946 → 0.956 for M=16 at efSearch 32), for a small drop in QPS. A better-built graph needs less search effort at query time.
+- **M=32 vs M=16** gave higher recall at the same efSearch but lower QPS: each step checks more neighbours, and the index stores twice as many links.
+
+The best configuration depends on the recall target, which is why methods are compared at equal recall and not at equal parameters:
+- At recall ≥ 0.95, M=16 / efConstruction=200 / efSearch=32 wins: 15,700 QPS, about 9× Flat.
+- At recall ≥ 0.99, M=32 / efConstruction=200 / efSearch=64 wins: recall 0.993 at 7,300 QPS, about 4× Flat.
+
+Tail latency (p99) comes from only the slowest ~10 of the 1,000 queries, so single p99 values are noisy (for example 0.36 ms at efSearch 64 against 0.27 ms at efSearch 128). Trends should be read from QPS and recall.
