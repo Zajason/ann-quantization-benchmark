@@ -1,13 +1,13 @@
 # ANN3: vector quantization vs. graph indexes (FAISS)
 
-This project benchmarks exact Flat search, HNSW, SQ, PQ, IVF-PQ, RaBitQ, and binary quantization with re-ranking. It runs on SIFT1M, GloVe-100, and an AG News text-embedding dataset, and reports recall, QPS, tail latency, memory, and build cost.
+This project benchmarks exact Flat search, HNSW, SQ, PQ, IVF-PQ, RaBitQ, and binary quantization with re-ranking. It runs on SIFT1M, GloVe-100, and Yahoo Answers MiniLM-384 (VIBE), stored under the key `agnews`, and reports recall, QPS, tail latency, memory, and build cost.
 
 ## Quick start
 
 ```bash
 pip install -r requirements.txt          # faiss-cpu 1.16.1 (includes RaBitQ)
 python run_graph.py --dataset random     # works without any download
-./download_data.sh                       # SIFT + GloVe (+ AG News if AGNEWS_URL is set)
+./download_data.sh                       # SIFT + GloVe + Yahoo Answers MiniLM-384 (VIBE, key agnews)
 python run_sqpq.py --dataset sift --subset 100000
 ./run_all.sh                             # final overnight run, then plots
 ```
@@ -65,7 +65,7 @@ save_row(csv_path, **fields)                     # appends one row
 |---|---|---|---|
 | sift | ann-benchmarks `sift-128-euclidean.hdf5` | 128 | L2 |
 | glove | ann-benchmarks `glove-100-angular.hdf5` | 100 | IP (normalized) |
-| agnews | **TODO: pick the file** (HDF5 with `train`/`test`/`neighbors`), set `AGNEWS_URL` | 384–1024 | IP (normalized) |
+| agnews | Yahoo Answers MiniLM-384: VIBE `yahoo-minilm-384-normalized.hdf5`, stored as `agnews.hdf5`. Base vectors: 677,305, queries: 1,000 | 384 | IP (normalized) |
 
 ## Decisions
 
@@ -74,7 +74,23 @@ save_row(csv_path, **fields)                     # appends one row
 
 ## Section A: environment, Flat, HNSW
 
-_TODO (A)_
+Needs Docker on Ubuntu (`sudo apt install docker.io`, then `sudo usermod -aG docker $USER` and log in again). From `ann3/`:
+
+```bash
+docker build -t ann3 .
+docker run --rm -it --user $(id -u):$(id -g) \
+  -v "$PWD:/app" -v "$PWD/data:/data" ann3 bash
+```
+
+`--user` makes files in `data/` and `results/` belong to you, not root. `-v "$PWD:/app"` mounts your working copy, so edits apply without a rebuild. Inside the container (`ANN3_DATA_DIR=/data`):
+
+```bash
+./download_data.sh                                     # sift, glove, agnews into /data; skips files already present
+python run_graph.py --dataset random                   # no data needed
+python run_graph.py --dataset sift --subset 100000     # first 100k vectors; ground truth cached in /data
+```
+
+`run_graph.py` runs Flat, then HNSW for M in {16, 32} × efConstruction in {100, 200}, sweeping efSearch 16–512. It appends rows to `results/graph.csv`, so delete that file before a clean run.
 
 ## Section B: SQ, PQ, IVF-PQ, re-ranking
 
