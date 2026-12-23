@@ -98,4 +98,36 @@ _TODO (B)_. `run_sqpq.py` is a skeleton with one working config per family. Exte
 
 ## Section C: RaBitQ and binary quantization
 
-_TODO (C)_. `run_rabitq_binary.py` is a skeleton. Binary codes are the sign of a seeded random rotation (`SignBinarizer`). Check the RaBitQ `qb` and factory options.
+_TODO (C)_. `run_rabitq_binary.py` is a skeleton. Binary codes are the sign of a seeded random rotation (`SignBinarizer`).
+
+### RaBitQ API in faiss-cpu 1.16.1 (checked 2026-12-23)
+
+Factory strings that work:
+
+| Factory | Class | Code size at d=128 | Notes |
+|---|---|---|---|
+| `RaBitQ` (= `RaBitQ1`) | `IndexRaBitQ` | 24 B (16 B of bits + 8 B of factors) | default qb=4 |
+| `RaBitQ2`, `RaBitQ4`, `RaBitQ8` | `IndexRaBitQ` | 52 / 84 / 148 B | multi-bit (cut list) |
+| `IVF{nlist},RaBitQ` | `IndexIVFRaBitQ` | 24 B + 8 B id | encodes residuals to the IVF centroid |
+| `RaBitQfs`, `IVF{nlist},RaBitQfs` | `...RaBitQFastScan` | 24 B | FastScan (cut list), default qb=8 |
+| `RaBitQ,Refine(Flat)` | `IndexRefine` | 24 B + 512 B floats | FAISS's built-in re-rank |
+
+`RRot,RaBitQ` fails (RaBitQ already applies its own random rotation). `HNSW32,RaBitQ` builds, but it is on the cut list.
+
+`qb` = bits used to quantize the **query**. `qb=0` keeps the query in float. Set it with `idx.qb = 4` (works through `common.measure_search`), or per search with `faiss.RaBitQSearchParameters(qb=...)` / `faiss.IVFRaBitQSearchParameters(nprobe=..., qb=...)`. Both give identical results. `centered` in the search parameters had no effect in our tests.
+
+SIFT 100k, 1 thread, recall@10:
+
+| Config | qb=0 (float) | qb=1 | qb=4 | qb=8 |
+|---|---|---|---|---|
+| `RaBitQ`, no re-rank | 0.235 / 1,056 QPS | 0.002 | 0.232 / 1,458 QPS | 0.235 / 971 QPS |
+| `RaBitQ`, re-rank 160 | 0.818 | 0.031 | 0.813 | 0.818 |
+| `IVF1024,RaBitQ` nprobe 64, no re-rank | 0.446 / 12,929 QPS | 0.080 | 0.437 / 16,157 QPS | 0.446 / 11,846 QPS |
+| `IVF1024,RaBitQ` nprobe 64, re-rank 160 | 0.964 | 0.533 | 0.961 / 9,576 QPS | 0.964 / 7,946 QPS |
+| `RaBitQ4` (4-bit), no re-rank | 0.825 | 0.825 | 0.824 | 0.825 |
+
+Takeaways:
+- Testing qb in {4, 8} is right. qb=8 matches the float query. qb=4 loses at most 0.01 recall and is 20–50% faster. qb=1 is unusable.
+- 1-bit RaBitQ needs re-ranking: recall without it is 0.24 (flat) and 0.45 (IVF). Flat RaBitQ reaches only 0.82 at depth 160, so the depth grid should go up to 320.
+- IVF-RaBitQ beats flat RaBitQ at the same 1 bit/dim because it encodes residuals to the nearest centroid, not to the global mean.
+- For `bytes_per_vector`, use the index's `code_size`, not the serialized size. The serialized size includes 8-byte ids and the centroids (37 B/vec for IVF1024 at 100k).
