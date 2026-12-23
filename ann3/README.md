@@ -98,7 +98,28 @@ _TODO (B)_. `run_sqpq.py` is a skeleton with one working config per family. Exte
 
 ## Section C: RaBitQ and binary quantization
 
-_TODO (C)_. `run_rabitq_binary.py` is a skeleton. Binary codes are the sign of a seeded random rotation (`SignBinarizer`).
+```bash
+python run_rabitq_binary.py --dataset sift --subset 100000          # full grid, ~1 min
+python run_rabitq_binary.py --dataset sift --methods binary --rerank-k 0,40   # quick partial run
+```
+
+Grid: `RaBitQ` (qb ∈ {4, 8}); `IVF{1024,4096},RaBitQ` (nprobe ∈ {1, 4, 16, 64, 256}, qb ∈ {4, 8}); binary sign codes with mean-centering (`Binary`) and without (`Binary-raw`). Every config runs with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, where 0 means no re-ranking. Each index is built once and reused for all search settings, so the script uses its own loop instead of `common.sweep`. Output goes to `results/rabitq_binary.csv`.
+
+- `bytes_per_vector` is the **code size** only: 24 B for RaBitQ at d=128 (16 B of bits plus 8 B of factors) and d/8 for binary. `index_mb` is the full serialized index.
+- `--n-queries` (default 1000) uses the first N test queries, as the plan specifies.
+- IVF training uses a random sample of at most 200,000 base vectors (seed 0), the same cap as `run_sqpq.py`.
+
+SIFT 100k sanity check (`results/test/rabitq_binary_sift_100k.csv`, best recall over search settings):
+
+| Method | B/vec | rerank 0 | 40 | 160 | 320 |
+|---|---|---|---|---|---|
+| RaBitQ | 24 | 0.265 | 0.526 | 0.819 | 0.921 |
+| IVF1024,RaBitQ | 24 | 0.471 | 0.806 | 0.970 | 0.991 |
+| IVF4096,RaBitQ | 24 | 0.501 | 0.831 | 0.978 | 0.994 |
+| Binary (centered) | 16 | 0.189 | 0.368 | 0.602 | 0.713 |
+| Binary-raw (not centered) | 16 | 0.041 | 0.076 | 0.139 | 0.191 |
+
+Without centering, SIFT's coordinates are all non-negative, so almost every sign bit is 1 and the codes carry almost no information. That is why centering matters.
 
 ### RaBitQ API in faiss-cpu 1.16.1 (checked 2026-12-23)
 
