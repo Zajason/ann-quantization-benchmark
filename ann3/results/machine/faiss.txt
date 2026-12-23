@@ -1,0 +1,4 @@
+python 3.11.18
+faiss 1.16.1
+numpy 2.4.6
+compile_options OPTIMIZE DD AVX2 

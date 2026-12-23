@@ -70,7 +70,9 @@ save_row(csv_path, **fields)                     # appends one row
 ## Decisions
 
 - FAISS version: `faiss-cpu==1.16.1` (pip). It includes `IndexRaBitQ` and `IndexIVFRaBitQ`.
-- Final overnight machine: **TODO** (the one with the most RAM, ideally 16 GB or more).
+- Final overnight machine: **C's PC**. Intel Core i9-12900K (8 performance cores with hyper-threading plus 8 efficiency cores, 24 threads, 30 MB L3, AVX2 without AVX-512), 31 GB RAM, Ubuntu 26.04, Docker 29.1.3, Python 3.11.18 in the container, faiss 1.16.1 (`OPTIMIZE DD AVX2`). Full details are in `results/machine/`.
+  - Search runs on 1 thread (`--threads 1`). The process is not pinned: on an otherwise idle machine, Linux schedules a single busy thread on a performance core (CPUs 0–15). Builds use all 24 threads.
+- Nikolas's laptop results from before the final run are kept in `results/laptop_nikolas/`. `plots.py` reads only the top-level `results/*.csv`, so they are not mixed in with the final numbers.
 
 ## Section A: environment, Flat, HNSW
 
