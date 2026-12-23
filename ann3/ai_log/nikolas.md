@@ -177,3 +177,53 @@ The range should grow on the full datasets. Flat compares each query with every 
 **Why recall stays linear.** Recall only goes from 0 to 1, so it doesn't span several orders of magnitude.
 
 **What to watch for.** A log axis makes big differences look small: a modest vertical gap can be a 2× speed-up. The axis should be clearly labelled as logarithmic, and exact values should be read from the equal-recall table.
+
+
+### Looking at my SIFT1M results, why does a larger M give higher recall but a bigger index and slower build?
+
+M is the number of neighbours each vector is linked to in the HNSW graph (FAISS allows up to 2·M links on the bottom layer).
+
+**Results on SIFT1M (1 million vectors, recall and QPS over 10,000 queries, one search thread):**
+
+| | M=16 | M=32 |
+|---|---|---|
+| Recall at efSearch=64 (efConstruction=200) | 0.968 | 0.981 |
+| QPS at efSearch=64 (efConstruction=200) | 5,573 | 4,454 |
+| Index size per vector | 656 bytes | 784 bytes |
+| Build time, efConstruction=100 | 75 s | 84 s |
+| Build time, efConstruction=200 | 184 s | 156 s |
+
+**Higher recall.** With more links there are more paths to each vector, so the search is less likely to stop in an area where every linked neighbour is farther from the query while a true neighbour sits elsewhere. Each visited node also reveals more candidates. The cost is more distance computations per step, which is why QPS drops at the same efSearch.
+
+**Bigger index.** Both graphs store the full vector: 128 dimensions × 4 bytes = 512 bytes. The rest is links, at 4 bytes each:
+- M=16: 2 × 16 × 4 = 128 bytes on the bottom layer
+- M=32: 2 × 32 × 4 = 256 bytes on the bottom layer
+
+The remaining ~16 bytes are the upper layers and bookkeeping. Doubling M therefore adds 128 bytes per vector, exactly the difference measured (784 - 656), and makes the index about 20% bigger.
+
+**Slower build (in theory).** Each inserted vector has to compare more neighbours while searching for its place, choose more links, and update more existing nodes. With efConstruction=100, M=32 did take longer (84 s against 75 s). With efConstruction=200 it was *faster* (156 s against 184 s), which goes against the theory. Each index was built only once, on a laptop using all cores, so other running programs or heat can change the time. Build times need repeated runs on a quiet machine before drawing a conclusion.
+
+**Is a larger M worth it?** Not here. At equal recall 0.95, M=16 and M=32 (efConstruction=200) reach 6,807 and 6,901 QPS, practically the same, while M=32 uses 20% more memory. A larger M is usually more useful for higher recall targets or higher-dimensional data.
+
+
+### Why can HNSW be hundreds of times faster than Flat with only a small recall loss?
+
+**It compares the query with far fewer vectors.** Flat computes the distance to all 1,000,000 SIFT vectors for every query. HNSW starts from an entry point, uses the sparse upper layers to jump close to the right region, and then explores only a small neighbourhood on the bottom layer. With M=16 and efSearch=64 it expands on the order of 64 nodes with up to 32 links each, so at most about 2,000 distances: roughly 0.2% of the data.
+
+**The recall loss is small because the graph leads to the right region.** Each vector is linked to vectors near it, so a query's true neighbours are usually linked to each other or a few hops apart. Once the search finds one, it tends to find the rest. The shortlist of efSearch candidates also lets it follow several paths at once, so one bad step rarely ruins the result.
+
+**Results on SIFT1M (M=16, efConstruction=200, one thread; Flat: 223 QPS):**
+
+| efSearch | Recall@10 | QPS | Speed-up over Flat |
+|---|---|---|---|
+| 16 | 0.808 | 15,553 | 70× |
+| 32 | 0.911 | 9,570 | 43× |
+| 64 | 0.968 | 5,573 | 25× |
+| 128 | 0.990 | 3,074 | 14× |
+| 512 | 0.999 | 707 | 3× |
+
+**Why we see 25× and not 500×.** HNSW does roughly 500× fewer distance computations at efSearch=64, but each one is more expensive. It jumps to random places in memory, which causes cache misses, and it also has to maintain the shortlist and the list of visited nodes. Flat reads memory in order and uses highly optimized vector instructions.
+
+**The advantage grows with the dataset.** From 100k to 1M vectors, Flat became about 8× slower (1,767 → 223 QPS), because its work grows in proportion to the number of vectors. HNSW at efSearch=64 became only about 1.6× slower (8,684 → 5,573 QPS), because its work grows roughly logarithmically. Speed-ups in the hundreds are therefore realistic on much larger datasets, but not at high recall on this one.
+
+**What it costs.** HNSW needs more memory (656 against 512 bytes per vector) and minutes of build time instead of under a second. The last bit of recall is expensive: going from 0.990 to 0.999 cuts QPS by more than 4×.
