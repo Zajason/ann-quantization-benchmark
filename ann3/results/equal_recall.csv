@@ -1,0 +1,6 @@
+dataset,method,factory,build_params,rerank_k,qps_at_090,qps_at_095
+sift,Flat,Flat,,0,222.7093,222.7093
+sift,HNSW,"HNSW16,Flat",M=16;efConstruction=100,0,8693.5930,5633.3739
+sift,HNSW,"HNSW16,Flat",M=16;efConstruction=200,0,10195.9471,6807.1164
+sift,HNSW,"HNSW32,Flat",M=32;efConstruction=100,0,9684.5395,6424.4129
+sift,HNSW,"HNSW32,Flat",M=32;efConstruction=200,0,9987.3146,6900.9890
