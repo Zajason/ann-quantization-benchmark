@@ -48,3 +48,25 @@ I also note every bug the AI introduced that I caught, and how I checked its out
   - centered binary reaches 0.713 against 0.191 without centering (the plan's sanity check).
 - **Bugs caught:** the first version printed the same label for both binary variants
   (`BFlat128`), so I added the method name to the progress line.
+
+## 2026-12-23: subset test on GloVe and Yahoo MiniLM
+
+- **Tool / model:** Claude Code (desktop app), Claude Opus 5.5
+- **Asked:** Commit and push the work so far in separate commits (no datasets), then test the
+  script on the GloVe and Yahoo (`agnews`) 100k subsets.
+- **What it did:** pushed 4 commits over SSH (the HTTPS remote had no saved login). Ran the full grid
+  in Docker: GloVe took 122 s and Yahoo 113 s, 144 rows each, no errors.
+- **How I checked it:**
+  - bytes/vector match the arithmetic: GloVe d=100 pads to 104 bits = 13 B, RaBitQ 13 + 8 = 21 B;
+    Yahoo d=384 gives 48 B binary and 56 B RaBitQ;
+  - recall rises with re-rank depth for every config;
+  - qb=4 vs qb=8 is again within 0.003 recall, and qb=4 is faster.
+- **Results worth noting for the report:**
+  - Centering barely matters on GloVe (0.597 vs 0.570 at re-rank 320) or Yahoo (0.991 vs 0.989),
+    unlike SIFT (0.713 vs 0.191). The normalized embeddings are already close to zero-mean, but
+    SIFT's coordinates are all non-negative.
+  - GloVe is the hardest dataset: the best 1-bit result is 0.898 (IVF4096, re-rank 320).
+  - Yahoo (384-d) is the easiest: flat RaBitQ reaches 0.990 at re-rank 80. More dimensions give
+    1-bit codes more bits to work with.
+  - The "need at least 159,744 training points" warning for nlist=4096 appears only on 100k subsets;
+    the full runs train on 200k.
