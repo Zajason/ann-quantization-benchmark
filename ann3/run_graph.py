@@ -10,9 +10,14 @@ EF_SEARCH = [16, 32, 64, 128, 256, 512]
 
 
 def main():
-    args = common_args(__doc__).parse_args()
+    p = common_args(__doc__)
+    p.add_argument("--n-queries", type=int, default=1000,
+                   help="use the first N test queries (plan: 1000); 0 = all")
+    args = p.parse_args()
     out = args.out or RESULTS_DIR / "graph.csv"
     base, queries, gt, metric = load_dataset(args.dataset, args.subset)
+    if args.n_queries:
+        queries, gt = queries[: args.n_queries], gt[: args.n_queries]
     n, d = base.shape
 
     def build(factory, efc=None):
