@@ -94,7 +94,16 @@ python run_graph.py --dataset sift --subset 100000     # first 100k vectors; gro
 
 ## Section B: SQ, PQ, IVF-PQ, re-ranking
 
-_TODO (B)_. `run_sqpq.py` is a skeleton with one working config per family. Extend the grids.
+```bash
+python run_sqpq.py --datasets sift glove --subset 100000   # quick test
+python run_sqpq.py --datasets sift glove agnews            # full datasets
+```
+
+Grid: `SQfp16`, `SQ8`, `SQ4`; `PQ{m}` with m ∈ {d/8, d/4}; `IVF{1024,4096},PQ{d/8}` (nprobe ∈ {1, 4, 16, 64, 256}). m is rounded to the nearest divisor of d, so glove (d=100) uses m = 10 and 25. Every config runs with `rerank_k` ∈ {0, 20, 40, 80, 160}, where 0 means no re-ranking. Each index is built once and reused for all search settings. Rows are appended to `results/sqpq.csv`, so delete that file before a clean run.
+
+- `bytes_per_vector` is the **code size** only. It excludes IVF ids, centroids and the float vectors used for re-ranking. `index_mb` is the full serialized index.
+- `build_s` is train + add time. Training uses a random sample of at most 200,000 base vectors (seed 0).
+- `--n-queries` (default 1000) uses the first N test queries, as in the other scripts.
 
 ## Section C: RaBitQ and binary quantization
 
