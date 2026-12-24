@@ -70,3 +70,32 @@ I also note every bug the AI introduced that I caught, and how I checked its out
     1-bit codes more bits to work with.
   - The "need at least 159,744 training points" warning for nlist=4096 appears only on 100k subsets;
     the full runs train on 200k.
+
+## 2026-12-24: overnight run, final results and run_multithread.py
+
+- **Tool / model:** Claude Code (desktop app), Claude Opus 5.5
+- **Overnight run:**
+  - **Asked:** set up everything for the final run and start it.
+  - **What it did:**
+    - Moved Nikolas's laptop CSVs to `results/laptop_nikolas/`, so only this PC's numbers are plotted.
+    - Saved the machine details to `results/machine/` and recorded this PC as the final machine in the README.
+    - Started `run_all.sh` as a detached Docker container, with a `systemd-inhibit` lock against sleep.
+    - It ran from 23:29 to 01:44 with exit 0.
+  - **How I checked it:**
+    - Row counts per method were as expected on all three datasets, with no empty cells.
+    - Flat recall was 1.000 / 0.9999 / 0.9991. SIFT is below 1 because of distance ties in the shipped ground truth.
+    - Recall rose with re-rank depth, efSearch and nprobe everywhere except IVF-RaBitQ on GloVe. There, recall dips by 0.02–0.03 at high nprobe for re-rank depths up to 160.
+    - I checked that dip before trusting it: it appears for both nlist values and both qb values, and only on GloVe. It looks like a real effect of noisy 1-bit estimates, not a bug.
+- **run_multithread.py:**
+  - **Asked:** write the multi-thread script myself (A's file in the plan, still not pushed) and run it.
+  - **What it did:**
+    - Wrote it from the plan's prompt. For each dataset and method it picks the config with the highest 1-thread QPS at recall ≥ 0.95, rebuilds it, and measures it at 1 and 16 threads in the same process.
+    - Found that B's `Reranker` is a per-query Python loop that cannot use more than one core.
+    - Added a vectorized `ParallelReranker` in the script, rather than editing B's file.
+  - **How I checked it:** on SIFT 100k, the rebuilt indexes gave exactly the recall from the CSVs they were picked from. `ParallelReranker` returned ids identical to `Reranker` (100%). 1-thread QPS was within 1–10% of the original runs.
+- **Full multi-thread run:** 38 rows, exit 0. Every `ParallelReranker` check matched `Reranker` 100%.
+  1-thread QPS was within 1–20% of the overnight CSV (the IVF configs on Yahoo were the furthest off).
+- **Anomaly caught:** GloVe Flat showed a 65× speedup on 16 cores, which is impossible.
+  - I tested it: it is not the data (random d=100 vectors are just as slow) and not the metric (L2 and IP are equal).
+  - FAISS's 1-thread Flat search runs about 10× slower for every d < 128 (96–120) than at d = 128 or 384. Multi-thread is fine.
+  - I noted it in the README as a caveat for any GloVe "faster than Flat" claim.

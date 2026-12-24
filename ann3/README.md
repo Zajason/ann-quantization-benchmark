@@ -32,6 +32,7 @@ Every script takes `--dataset {sift,glove,agnews,random}`, `--subset N`, `--thre
 | `rerank.py` | B | Two-stage search: fetch `rerank_k` candidates, then re-score them exactly |
 | `run_rabitq_binary.py` | C | RaBitQ, IVF-RaBitQ, and binary (Hamming) search with re-ranking |
 | `run_all.sh`, `plots.py` | A | Overnight run and figures |
+| `run_multithread.py` | A (written by C) | Multi-threaded QPS at recall 0.95 |
 | `results/` | — | One CSV per script, plus `plots/` |
 
 ## The shared contract (`common.py`)
@@ -163,3 +164,20 @@ Takeaways:
 - 1-bit RaBitQ needs re-ranking: recall without it is 0.24 (flat) and 0.45 (IVF). Flat RaBitQ reaches only 0.82 at depth 160, so the depth grid should go up to 320.
 - IVF-RaBitQ beats flat RaBitQ at the same 1 bit/dim because it encodes residuals to the nearest centroid, not to the global mean.
 - For `bytes_per_vector`, use the index's `code_size`, not the serialized size. The serialized size includes 8-byte ids and the centroids (37 B/vec for IVF1024 at 100k).
+
+## Multi-threaded run (`run_multithread.py`)
+
+Run it after the single-thread results exist in `results/`:
+
+```bash
+python run_multithread.py                       # all datasets, target recall 0.95
+python run_multithread.py --datasets sift --subset 100000 --results-dir <dir with subset CSVs>
+```
+
+- For each dataset and method, the script reads `graph.csv`, `sqpq.csv` and `rabitq_binary.csv` and picks the configuration with the highest single-thread QPS that reaches recall@10 ≥ 0.95. Methods that never reach 0.95 are skipped, and the script prints their best recall.
+- It rebuilds that index the same way as the original script (same factory, parameters and training sample), then measures it twice in one process: with 1 thread, and with `--threads` (default: the number of physical cores, 16 on the final machine). Both rows go to `results/multithread.csv`, so speedup = QPS(16) / QPS(1).
+- **Re-ranking:** `rerank.Reranker` re-scores the candidates in a Python loop, one query at a time, so it cannot use more than one core. `run_multithread.py` uses `ParallelReranker` instead: it re-scores a batch of queries at once with numpy, split over a thread pool. For every re-ranked config, the script first checks that it returns the same ids as `Reranker`, and it stops if the recall differs by more than 0.002.
+
+**Caveat: GloVe Flat on 1 thread.** In faiss 1.16.1 on the final machine, exact Flat search on one thread runs at about 11 GFLOP/s for every dimension below 128 (tested d = 96–120, random data). At d=128 and d=384 it runs at 120–138 GFLOP/s. With 16 threads, every dimension reaches 710–940 GFLOP/s. GloVe (d=100) is affected: its 1-thread Flat baseline (47 QPS in `graph.csv`) is about 10× slower than at d=128, and its 16-thread Flat speedup (53 → 3,463 QPS, about 65×) is inflated for the same reason. Any "N× faster than Flat" claim on GloVe should mention this. SIFT and Yahoo are not affected.
+
+Results at recall ≥ 0.95 (`results/multithread.csv`): the speedup from 1 to 16 threads ranges from 2× (IVF index on Yahoo) to 10× (SQ8 on GloVe). The low end is the cheapest searches (IVF, HNSW), where 1,000 queries take only milliseconds, so thread start-up costs dominate. Methods that never reach 0.95 are skipped: on GloVe that is every 1-bit method and IVF-PQ; on SIFT it is flat RaBitQ and binary.
