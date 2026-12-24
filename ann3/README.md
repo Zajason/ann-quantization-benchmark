@@ -104,7 +104,7 @@ python run_sqpq.py --datasets sift glove --subset 100000   # quick test
 python run_sqpq.py --datasets sift glove agnews            # full datasets
 ```
 
-Grid: `SQfp16`, `SQ8`, `SQ4`; `PQ{m}` with m ∈ {d/8, d/4}; `IVF{1024,4096},PQ{d/8}` (nprobe ∈ {1, 4, 16, 64, 256}). m is rounded to the nearest divisor of d, so glove (d=100) uses m = 10 and 25. Every config runs with `rerank_k` ∈ {0, 20, 40, 80, 160}, where 0 means no re-ranking. Each index is built once and reused for all search settings. Rows are appended to `results/sqpq.csv`, so delete that file before a clean run.
+Grid: `SQfp16`, `SQ8`, `SQ4`; `PQ{m}` with m ∈ {d/8, d/4}; `IVF{1024,4096},PQ{d/8}` (nprobe ∈ {1, 4, 16, 64, 256}). m is rounded to the nearest divisor of d, so glove (d=100) uses m = 10 and 25. PQ and IVF-PQ run with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, the same depths as in Section C, and SQ with {0, 20, 40, 80, 160}, because it already reaches recall 0.999 at 160 and is slow; 0 means no re-ranking. Each index is built once and reused for all search settings. Rows are appended to `results/sqpq.csv`, so delete that file before a clean run.
 
 - `bytes_per_vector` is the **code size** only. It excludes IVF ids, centroids and the float vectors used for re-ranking. `index_mb` is the full serialized index.
 - `build_s` is train + add time. Training uses a random sample of at most 200,000 base vectors (seed 0).

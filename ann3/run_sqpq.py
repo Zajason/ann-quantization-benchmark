@@ -6,7 +6,9 @@ Grid (d = dimension):
   IVF-PQ  : 'IVF{nlist},PQ{m}', nlist in {1024, 4096}, m = d/8,
             nprobe in {1, 4, 16, 64, 256}
 m is rounded to the nearest divisor of d (glove, d=100: d/8 = 12.5 -> 10).
-Every config runs without re-ranking (rerank_k=0) and with rerank_k in {20, 40, 80, 160}.
+Every config runs without re-ranking (rerank_k=0) and with rerank_k in {20, 40, 80, 160},
+PQ and IVF-PQ also with 320 (as in run_rabitq_binary.py). SQ stops at 160 because it
+already reaches recall 0.999 there and is slow.
 
 Each index is built once and reused for every nprobe and re-rank depth.
 bytes_per_vector is the code size only: it excludes IVF ids, centroids and the
@@ -25,7 +27,8 @@ SQ_TYPES = ["SQfp16", "SQ8", "SQ4"]
 PQ_DIVISORS = [8, 4]                   # m = d/8, d/4
 NLIST = [1024, 4096]
 NPROBE = [1, 4, 16, 64, 256]
-RERANK_K = [0, 20, 40, 80, 160]        # 0 = no re-ranking
+RERANK_K = [0, 20, 40, 80, 160, 320]   # PQ and IVF-PQ; 0 = no re-ranking
+RERANK_K_SQ = [0, 20, 40, 80, 160]     # SQ reaches recall 0.999 at 160 and is slow
 TRAIN_MAX = 200_000                    # same training-set cap as run_rabitq_binary.py
 K = 10
 
@@ -70,7 +73,7 @@ def run_dataset(args, dataset, out):
             if nprobe is not None:
                 index.nprobe = nprobe
             search_params = "" if nprobe is None else fmt_params(nprobe=nprobe)
-            for rk in RERANK_K:
+            for rk in RERANK_K_SQ if method == "SQ" else RERANK_K:
                 searcher = Reranker(index, base, metric, rk) if rk else index
                 I, qps, p50, p95, p99 = measure_search(searcher, queries, K, args.threads,
                                                        args.n_latency)
@@ -82,6 +85,7 @@ def run_dataset(args, dataset, out):
                          threads=args.threads, recall10=r, qps=qps, p50_ms=p50, p95_ms=p95,
                          p99_ms=p99, bytes_per_vector=index.code_size, index_mb=size_mb,
                          build_s=build_s, peak_rss_mb=rss)
+        del index, searcher    # free them before the next build, or peak_rss_mb is too high
 
 
 def main():
