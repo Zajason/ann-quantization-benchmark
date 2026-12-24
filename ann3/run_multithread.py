@@ -3,10 +3,16 @@
 For each dataset and method, reads the single-thread results in results/
 (graph.csv, sqpq.csv, rabitq_binary.csv) and picks the cheapest configuration
 that reaches recall@10 >= --recall (default 0.95): the one with the highest
-single-thread QPS. It rebuilds that index exactly as the original script did
-and measures it twice in the same process: with 1 thread and with --threads
-(default: the number of physical cores). Both rows go to results/multithread.csv,
-so the speedup is measured on identical code.
+single-thread QPS, using the medians over the repeated runs in those CSVs. It
+rebuilds that index once, exactly as the original script did, and measures it in
+the same process with 1 thread and with --threads (default: the number of physical
+cores), so the speedup is measured on identical code.
+
+The measurement is repeated --repeats times (default 5), alternating the thread
+counts (1, N, 1, N, ...) so that a slow change in the machine's speed affects both
+equally. Every repeat appends one row per thread count to results/multithread.csv.
+build_s and peak_rss_mb come from the single build, so they are the same in every
+repeat. The script stops if the output CSV already exists.
 
 Re-ranking: rerank.Reranker re-scores the candidates in a Python loop, one query
 at a time, so it cannot use more than one core. This script uses
@@ -33,6 +39,8 @@ from run_rabitq_binary import EncodedSearcher, SignBinarizer, inner_index
 SOURCES = ["graph.csv", "sqpq.csv", "rabitq_binary.csv"]
 TRAIN_MAX = 200_000   # same training sample as run_sqpq.py and run_rabitq_binary.py
 K = 10
+# One configuration; its rows in the single-thread CSVs are repeated runs.
+CONFIG = ["method", "factory", "build_params", "search_params", "rerank_k"]
 
 
 def parse_params(s):
@@ -136,13 +144,20 @@ def make_index(row, base, train, metric):
 
 
 def pick_configs(results_dir, dataset, target):
-    """Highest single-thread QPS row per method with recall10 >= target."""
+    """Per method, the configuration with the highest median QPS whose median recall10 >= target.
+
+    The medians are over the repeated single-thread runs. Returns (picks, missed).
+    """
+    # keep_default_na=False keeps empty params as "", which groupby keeps (it drops NaN).
     frames = [pd.read_csv(results_dir / f, keep_default_na=False) for f in SOURCES
               if (results_dir / f).exists()]
     df = pd.concat(frames, ignore_index=True)
     df = df[(df.dataset == dataset) & (df.threads.astype(int) == 1)]
     df = df.assign(recall10=df.recall10.astype(float), qps=df.qps.astype(float),
                    rerank_k=df.rerank_k.astype(int))
+    df = df.groupby(CONFIG, sort=False, as_index=False).agg(
+        recall10=("recall10", "median"), qps=("qps", "median"),
+        bytes_per_vector=("bytes_per_vector", "first"))
     picks, missed = [], []
     for method, g in df.groupby("method", sort=False):
         ok = g[g.recall10 >= target]
@@ -160,15 +175,23 @@ def main():
     p.add_argument("--recall", type=float, default=0.95, help="recall@10 target")
     p.add_argument("--threads", type=int, default=psutil.cpu_count(logical=False),
                    help="search threads (default: physical cores)")
+    p.add_argument("--repeats", type=int, default=5,
+                   help="timing runs per configuration and thread count")
     p.add_argument("--n-queries", type=int, default=1000)
     p.add_argument("--n-latency", type=int, default=None)
     p.add_argument("--results-dir", type=Path, default=RESULTS_DIR,
                    help="where the single-thread CSVs are")
-    p.add_argument("--out", default=None)
+    p.add_argument("--out", type=Path, default=RESULTS_DIR / "multithread.csv")
     args = p.parse_args()
-    out = args.out or RESULTS_DIR / "multithread.csv"
+    if args.repeats < 1:
+        p.error("--repeats must be at least 1")
+    out = args.out
+    if out.exists():
+        raise SystemExit(f"{out} already exists. This script appends rows, so old and new "
+                         "results would mix. Move the file first, or choose another --out.")
     print(f"faiss {faiss.__version__} | physical cores {psutil.cpu_count(logical=False)}, "
-          f"logical {os.cpu_count()} | measuring threads=1 and threads={args.threads}")
+          f"logical {os.cpu_count()} | measuring threads=1 and threads={args.threads}, "
+          f"{args.repeats} repeats")
 
     for dataset in args.datasets:
         picks, missed = pick_configs(args.results_dir, dataset, args.recall)
@@ -202,26 +225,32 @@ def main():
                 if abs(r_ref - r_par) > 0.002:
                     raise SystemExit("ParallelReranker disagrees with rerank.Reranker")
 
-            for threads in (1, args.threads):
+            thread_counts = list(dict.fromkeys((1, args.threads)))    # once if --threads 1
+            searchers = {}
+            for threads in thread_counts:
                 if rk:
-                    searcher = ParallelReranker(index, base, metric, rk, threads, encode)
+                    searchers[threads] = ParallelReranker(index, base, metric, rk, threads, encode)
                 elif encode is not None:
-                    searcher = EncodedSearcher(index, encode)
+                    searchers[threads] = EncodedSearcher(index, encode)
                 else:
-                    searcher = index
-                I, qps, p50, p95, p99 = measure_search(searcher, queries, K, threads,
-                                                       args.n_latency)
-                r = recall_at_k(I, gt, K)
-                print(f"{dataset:7s} {row['method']:11s} {row['factory']:16s} "
-                      f"{row['search_params']:18s} rerank={rk:<4} threads={threads:<3} "
-                      f"recall={r:.3f} qps={qps:9.0f} (single-thread CSV: "
-                      f"{float(row['qps']):.0f})", flush=True)
-                save_row(out, dataset=dataset, method=row["method"], factory=row["factory"],
-                         build_params=row["build_params"], search_params=row["search_params"],
-                         rerank_k=rk, threads=threads, recall10=r, qps=qps, p50_ms=p50,
-                         p95_ms=p95, p99_ms=p99, bytes_per_vector=row["bytes_per_vector"],
-                         index_mb=size_mb, build_s=build_s, peak_rss_mb=rss)
-            del index
+                    searchers[threads] = index
+
+            for rep in range(1, args.repeats + 1):
+                for threads in thread_counts:    # alternate: 1, N, 1, N, ...
+                    I, qps, p50, p95, p99 = measure_search(searchers[threads], queries, K,
+                                                           threads, args.n_latency)
+                    r = recall_at_k(I, gt, K)
+                    print(f"{dataset:7s} {row['method']:11s} {row['factory']:20s} "
+                          f"{row['search_params']:18s} rerank={rk:<4} "
+                          f"repeat={rep}/{args.repeats} threads={threads:<3} "
+                          f"recall={r:.3f} qps={qps:9.0f} (single-thread CSV median: "
+                          f"{float(row['qps']):.0f})", flush=True)
+                    save_row(out, dataset=dataset, method=row["method"], factory=row["factory"],
+                             build_params=row["build_params"], search_params=row["search_params"],
+                             rerank_k=rk, threads=threads, recall10=r, qps=qps, p50_ms=p50,
+                             p95_ms=p95, p99_ms=p99, bytes_per_vector=row["bytes_per_vector"],
+                             index_mb=size_mb, build_s=build_s, peak_rss_mb=rss)
+            del index, searchers
 
 
 if __name__ == "__main__":
