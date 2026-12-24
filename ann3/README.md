@@ -115,19 +115,22 @@ python run_rabitq_binary.py --dataset sift --subset 100000          # full grid,
 python run_rabitq_binary.py --dataset sift --methods binary --rerank-k 0,40   # quick partial run
 ```
 
-Grid: `RaBitQ` (qb ∈ {4, 8}); `IVF{1024,4096},RaBitQ` (nprobe ∈ {1, 4, 16, 64, 256}, qb ∈ {4, 8}); binary sign codes with mean-centering (`Binary`) and without (`Binary-raw`). Every config runs with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, where 0 means no re-ranking. Each index is built once and reused for all search settings, so the script uses its own loop instead of `common.sweep`. Output goes to `results/rabitq_binary.csv`.
+Grid: `RR{d},RaBitQ` (qb ∈ {4, 8}); `RR{d},IVF{1024,4096},RaBitQ` (nprobe ∈ {1, 4, 16, 64, 256}, qb ∈ {4, 8}); binary sign codes with mean-centering (`Binary`) and without (`Binary-raw`). Every config runs with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, where 0 means no re-ranking. Each index is built once and reused for all search settings, so the script uses its own loop instead of `common.sweep`. Output goes to `results/rabitq_binary.csv`.
 
 - `bytes_per_vector` is the **code size** only: 24 B for RaBitQ at d=128 (16 B of bits plus 8 B of factors) and d/8 for binary. `index_mb` is the full serialized index.
 - `--n-queries` (default 1000) uses the first N test queries, as the plan specifies.
 - IVF training uses a random sample of at most 200,000 base vectors (seed 0), the same cap as `run_sqpq.py`.
+- **Rotation:** FAISS's RaBitQ does not rotate the vectors itself; `faiss/impl/RaBitQuantizer.h` says the random rotation must be done externally. The `RR{d}` prefix adds it, for the base vectors and the queries. The factory then returns an `IndexPreTransform`, so `nprobe`, `qb` and `code_size` are on the index inside it, which `inner_index(idx)` in `run_rabitq_binary.py` returns.
 
-SIFT 100k sanity check (`results/test/rabitq_binary_sift_100k.csv`, best recall over search settings):
+SIFT 100k sanity check (`results/test/rabitq_binary_sift_100k.csv`, best recall over search settings).
+
+**The RaBitQ rows were measured without rotation** (factories `RaBitQ` and `IVF{nlist},RaBitQ`, before `RR{d}` was added) and need to be re-measured. The binary rows are not affected.
 
 | Method | B/vec | rerank 0 | 40 | 160 | 320 |
 |---|---|---|---|---|---|
-| RaBitQ | 24 | 0.265 | 0.526 | 0.819 | 0.921 |
-| IVF1024,RaBitQ | 24 | 0.471 | 0.806 | 0.970 | 0.991 |
-| IVF4096,RaBitQ | 24 | 0.501 | 0.831 | 0.978 | 0.994 |
+| RaBitQ (no rotation) | 24 | 0.265 | 0.526 | 0.819 | 0.921 |
+| IVF1024,RaBitQ (no rotation) | 24 | 0.471 | 0.806 | 0.970 | 0.991 |
+| IVF4096,RaBitQ (no rotation) | 24 | 0.501 | 0.831 | 0.978 | 0.994 |
 | Binary (centered) | 16 | 0.189 | 0.368 | 0.602 | 0.713 |
 | Binary-raw (not centered) | 16 | 0.041 | 0.076 | 0.139 | 0.191 |
 
@@ -135,21 +138,21 @@ Without centering, SIFT's coordinates are all non-negative, so almost every sign
 
 ### RaBitQ API in faiss-cpu 1.16.1 (checked 2026-12-23)
 
-Factory strings that work:
+Factory strings that work (shown for d=128; without the `RR128` prefix they also build, but the vectors are not rotated):
 
 | Factory | Class | Code size at d=128 | Notes |
 |---|---|---|---|
-| `RaBitQ` (= `RaBitQ1`) | `IndexRaBitQ` | 24 B (16 B of bits + 8 B of factors) | default qb=4 |
-| `RaBitQ2`, `RaBitQ4`, `RaBitQ8` | `IndexRaBitQ` | 52 / 84 / 148 B | multi-bit (cut list) |
-| `IVF{nlist},RaBitQ` | `IndexIVFRaBitQ` | 24 B + 8 B id | encodes residuals to the IVF centroid |
-| `RaBitQfs`, `IVF{nlist},RaBitQfs` | `...RaBitQFastScan` | 24 B | FastScan (cut list), default qb=8 |
-| `RaBitQ,Refine(Flat)` | `IndexRefine` | 24 B + 512 B floats | FAISS's built-in re-rank |
+| `RR128,RaBitQ` (= `RR128,RaBitQ1`) | `IndexRaBitQ` | 24 B (16 B of bits + 8 B of factors) | default qb=4 |
+| `RR128,RaBitQ2`, `RR128,RaBitQ4`, `RR128,RaBitQ8` | `IndexRaBitQ` | 52 / 84 / 148 B | multi-bit (cut list) |
+| `RR128,IVF{nlist},RaBitQ` | `IndexIVFRaBitQ` | 24 B + 8 B id | encodes residuals to the IVF centroid |
+| `RR128,RaBitQfs`, `RR128,IVF{nlist},RaBitQfs` | `...RaBitQFastScan` | 24 B | FastScan (cut list), default qb=8 |
+| `RR128,RaBitQ,Refine(Flat)` | `IndexRefine` | 24 B + 512 B floats | FAISS's built-in re-rank |
 
-`RRot,RaBitQ` fails (RaBitQ already applies its own random rotation). `HNSW32,RaBitQ` builds, but it is on the cut list.
+The Class column gives the RaBitQ index class; with `RR128`, it is wrapped in an `IndexPreTransform`. `RRot,RaBitQ` fails because `RRot` is not a valid FAISS factory string; the random rotation is `RR{d}`. `RR128,HNSW32,RaBitQ` builds, but it is on the cut list.
 
-`qb` = bits used to quantize the **query**. `qb=0` keeps the query in float. Set it with `idx.qb = 4` (works through `common.measure_search`), or per search with `faiss.RaBitQSearchParameters(qb=...)` / `faiss.IVFRaBitQSearchParameters(nprobe=..., qb=...)`. Both give identical results. `centered` in the search parameters had no effect in our tests.
+`qb` = bits used to quantize the **query**. `qb=0` keeps the query in float. Set it with `inner_index(idx).qb = 4` (works through `common.measure_search`), or per search with `faiss.RaBitQSearchParameters(qb=...)` / `faiss.IVFRaBitQSearchParameters(nprobe=..., qb=...)`, wrapped in `faiss.SearchParametersPreTransform(index_params=...)`. Both give identical results. `centered` in the search parameters had no effect in our tests.
 
-SIFT 100k, 1 thread, recall@10:
+SIFT 100k, 1 thread, recall@10. **Measured without rotation** (no `RR128` prefix), so these numbers need to be re-measured:
 
 | Config | qb=0 (float) | qb=1 | qb=4 | qb=8 |
 |---|---|---|---|---|
@@ -159,7 +162,7 @@ SIFT 100k, 1 thread, recall@10:
 | `IVF1024,RaBitQ` nprobe 64, re-rank 160 | 0.964 | 0.533 | 0.961 / 9,576 QPS | 0.964 / 7,946 QPS |
 | `RaBitQ4` (4-bit), no re-rank | 0.825 | 0.825 | 0.824 | 0.825 |
 
-Takeaways:
+Takeaways (from the measurements without rotation above):
 - Testing qb in {4, 8} is right. qb=8 matches the float query. qb=4 loses at most 0.01 recall and is 20–50% faster. qb=1 is unusable.
 - 1-bit RaBitQ needs re-ranking: recall without it is 0.24 (flat) and 0.45 (IVF). Flat RaBitQ reaches only 0.82 at depth 160, so the depth grid should go up to 320.
 - IVF-RaBitQ beats flat RaBitQ at the same 1 bit/dim because it encodes residuals to the nearest centroid, not to the global mean.
@@ -180,4 +183,4 @@ python run_multithread.py --datasets sift --subset 100000 --results-dir <dir wit
 
 **Caveat: GloVe Flat on 1 thread.** In faiss 1.16.1 on the final machine, exact Flat search on one thread runs at about 11 GFLOP/s for every dimension below 128 (tested d = 96–120, random data). At d=128 and d=384 it runs at 120–138 GFLOP/s. With 16 threads, every dimension reaches 710–940 GFLOP/s. GloVe (d=100) is affected: its 1-thread Flat baseline (47 QPS in `graph.csv`) is about 10× slower than at d=128, and its 16-thread Flat speedup (53 → 3,463 QPS, about 65×) is inflated for the same reason. Any "N× faster than Flat" claim on GloVe should mention this. SIFT and Yahoo are not affected.
 
-Results at recall ≥ 0.95 (`results/multithread.csv`): the speedup from 1 to 16 threads ranges from 2× (IVF index on Yahoo) to 10× (SQ8 on GloVe). The low end is the cheapest searches (IVF, HNSW), where 1,000 queries take only milliseconds, so thread start-up costs dominate. Methods that never reach 0.95 are skipped: on GloVe that is every 1-bit method and IVF-PQ; on SIFT it is flat RaBitQ and binary.
+Results at recall ≥ 0.95 (`results/multithread.csv`; the RaBitQ rows were measured without rotation): the speedup from 1 to 16 threads ranges from 2× (IVF index on Yahoo) to 10× (SQ8 on GloVe). The low end is the cheapest searches (IVF, HNSW), where 1,000 queries take only milliseconds, so thread start-up costs dominate. Methods that never reach 0.95 are skipped: on GloVe that is every 1-bit method and IVF-PQ; on SIFT it is flat RaBitQ and binary.

@@ -28,7 +28,7 @@ import psutil
 from common import (RESULTS_DIR, faiss_metric, index_size_mb, load_dataset, measure_build,
                     measure_search, recall_at_k, save_row)
 from rerank import Reranker
-from run_rabitq_binary import EncodedSearcher, SignBinarizer
+from run_rabitq_binary import EncodedSearcher, SignBinarizer, inner_index
 
 SOURCES = ["graph.csv", "sqpq.csv", "rabitq_binary.csv"]
 TRAIN_MAX = 200_000   # same training sample as run_sqpq.py and run_rabitq_binary.py
@@ -128,9 +128,9 @@ def make_index(row, base, train, metric):
         if "efSearch" in sp:
             idx.hnsw.efSearch = int(sp["efSearch"])
         if "nprobe" in sp:
-            idx.nprobe = int(sp["nprobe"])
+            inner_index(idx).nprobe = int(sp["nprobe"])
         if "qb" in sp:
-            idx.qb = int(sp["qb"])
+            inner_index(idx).qb = int(sp["qb"])
 
     return build, apply, encode
 

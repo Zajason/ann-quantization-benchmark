@@ -1,13 +1,17 @@
 """Owner: C. RaBitQ (flat and IVF) and binary (sign-bit) quantization, with and without re-ranking.
 
 Grid (from the team plan):
-  RaBitQ      : factory 'RaBitQ' (1 bit/dim), query bits qb in {4, 8}
-  IVF-RaBitQ  : factory 'IVF{nlist},RaBitQ', nlist in {1024, 4096},
+  RaBitQ      : factory 'RR{d},RaBitQ' (1 bit/dim), query bits qb in {4, 8}
+  IVF-RaBitQ  : factory 'RR{d},IVF{nlist},RaBitQ', nlist in {1024, 4096},
                 nprobe in {1, 4, 16, 64, 256}, qb in {4, 8}
   Binary      : sign(x - mean(base)) packed into bits, Hamming search with IndexBinaryFlat
   Binary-raw  : the same without subtracting the mean, to show why centering matters
 Every config runs without re-ranking (rerank_k=0) and with rerank_k in {20, 40, 80, 160, 320},
 using rerank.Reranker to re-score the candidates exactly on the float vectors.
+
+FAISS's RaBitQ does not rotate the vectors itself (see faiss/impl/RaBitQuantizer.h),
+so the factories start with RR{d}, a random rotation. They return an IndexPreTransform;
+inner_index() gives access to the RaBitQ index inside it.
 
 Each index is built once and reused for every search setting and re-rank depth.
 bytes_per_vector is the code size only (RaBitQ: d/8 bytes of bits + 8 bytes of
@@ -27,6 +31,18 @@ QB = [4, 8]
 RERANK_K = [0, 20, 40, 80, 160, 320]   # 0 = no re-ranking
 TRAIN_MAX = 200_000                    # same training-set cap as run_sqpq.py
 K = 10
+
+
+def inner_index(idx):
+    """Return the index inside an IndexPreTransform, or idx itself if it is not one.
+
+    nprobe, qb and code_size live on the inner index. Train, add and search must go
+    through the outer index, which applies the rotation.
+    """
+    idx = faiss.downcast_index(idx)
+    if isinstance(idx, faiss.IndexPreTransform):
+        return faiss.downcast_index(idx.index)
+    return idx
 
 
 # --------------------------------------------------------------------------
@@ -130,27 +146,29 @@ def main():
         return fn
 
     def rabitq_code_bytes(idx):
-        return faiss.downcast_index(idx).code_size   # excludes IVF ids and centroids
+        return inner_index(idx).code_size   # excludes IVF ids and centroids
 
     def set_qb(qb):
-        return lambda idx: setattr(idx, "qb", qb)
+        return lambda idx: setattr(inner_index(idx), "qb", qb)
 
     def set_nprobe_qb(nprobe, qb):
         def apply(idx):
-            idx.nprobe, idx.qb = nprobe, qb
+            inner = inner_index(idx)
+            inner.nprobe, inner.qb = nprobe, qb
         return apply
 
     # ---- RaBitQ (flat) -------------------------------------------------
     if "rabitq" in methods:
+        factory = f"RR{d},RaBitQ"
         run_config(args, out, base, queries, gt, metric,
-                   method="RaBitQ", factory="RaBitQ", build_params=fmt_params(nbits=1),
-                   build_fn=build_factory("RaBitQ"), code_bytes=rabitq_code_bytes,
+                   method="RaBitQ", factory=factory, build_params=fmt_params(nbits=1),
+                   build_fn=build_factory(factory), code_bytes=rabitq_code_bytes,
                    search_cfgs=[(fmt_params(qb=qb), set_qb(qb)) for qb in QB])
 
     # ---- IVF-RaBitQ ----------------------------------------------------
     if "ivf" in methods:
         for nlist in NLIST:
-            factory = f"IVF{nlist},RaBitQ"
+            factory = f"RR{d},IVF{nlist},RaBitQ"
             run_config(args, out, base, queries, gt, metric,
                        method="IVF-RaBitQ", factory=factory,
                        build_params=fmt_params(nlist=nlist, nbits=1),
