@@ -25,6 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
+from matplotlib.ticker import LogLocator, NullFormatter
 
 RESULTS = Path(__file__).parent / "results"
 # Not inputs: our own output tables, and the 1-vs-16-thread measurements.
@@ -216,6 +217,10 @@ def memory_vs_recall(med, out_dir):
                                   label=method))
         ax.set(xlabel="index size in MiB (log)", ylabel="best recall@10", xscale="log",
                title=TITLES.get(ds, ds))
+        # Label 1, 2 and 5 per decade; the default labels overlap below two decades.
+        ax.xaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+        ax.xaxis.set_major_formatter("{x:g}")
+        ax.xaxis.set_minor_formatter(NullFormatter())
         finish(fig, out_dir / f"memory_recall_{ds}.png", handles=handles, ncols=5,
                title="Filled: without re-ranking. Hollow: with re-ranking (one marker per depth),\n"
                      "which also needs the original vectors; they are not in the index size.",
