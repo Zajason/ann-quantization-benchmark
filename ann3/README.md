@@ -12,6 +12,8 @@ python run_sqpq.py --dataset sift --subset 100000
 ./run_all.sh                             # final overnight run, then plots
 ```
 
+`run_all.sh` repeats everything `REPEATS` times (default 5) and first moves any existing `results/*.csv` into `results/old_<date and time>/`.
+
 Docker (the final run uses this):
 
 ```bash
