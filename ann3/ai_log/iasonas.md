@@ -99,3 +99,17 @@ I also note every bug the AI introduced that I caught, and how I checked its out
   - I tested it: it is not the data (random d=100 vectors are just as slow) and not the metric (L2 and IP are equal).
   - FAISS's 1-thread Flat search runs about 10× slower for every d < 128 (96–120) than at d = 128 or 384. Multi-thread is fine.
   - I noted it in the README as a caveat for any GloVe "faster than Flat" claim.
+
+## 2026-12-24 to 26: repeated measurements (brief item 5) and the final run
+
+- **Tool / model:** Claude Code (desktop app), Claude Opus 5.5
+- **Asked:** whether we met the brief's "statistically valid measurements" item, then to start the repeats.
+- **What it found:** p50/p95/p99, the discarded 50-query warm-up and the closed-loop single client were
+  already there; repeated runs with a spread were missing (every timing was one run).
+- **What it did:** wrote a repeat script and started it, but Nikolas pushed `REPEATS=5` in `run_all.sh`,
+  random rotation for RaBitQ (`RR{d}`), PQ re-rank up to 320 and 5-repeat multi-thread timings. I had it
+  stop, delete its own script, pull and restart from scratch with his version.
+- **How I checked it:** before the long run, rotated RaBitQ on SIFT 100k gave higher recall than without
+  rotation (flat, re-rank 160: 0.819 → 0.908). After the run: no failures, 5 runs for all 768 configs,
+  recall identical across runs, median QPS std 0.7% (max 11%), and `ParallelReranker` matched `Reranker`
+  on every multi-thread config.
