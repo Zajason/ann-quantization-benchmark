@@ -1,0 +1,15 @@
+\begin{tabular}{llll}
+\toprule
+Method & SIFT1M & GloVe-100 & Yahoo MiniLM \\
+\midrule
+Flat & Flat (488) & Flat (451) & Flat (992) \\
+HNSW & HNSW16, efC=200 (626) & HNSW32, efC=200 (759) & HNSW16, efC=200 (1,085) \\
+SQ & SQ8, r=40 (122) & SQ8, r=40 (113) & SQ8, r=20 (248) \\
+PQ & PQ16, r=80 (15.4) & PQ25, r=160 (28.3) & PQ48, r=80 (31.4) \\
+IVF-PQ & IVF4096,PQ16, r=160 (25.0) & -- & IVF4096,PQ48, r=160 (42.6) \\
+RaBitQ & -- & -- & RR384,RaBitQ, r=80 (36.7) \\
+IVF-RaBitQ & RR128,IVF4096,RaBitQ, r=160 (32.6) & -- & RR384,IVF4096,RaBitQ, r=80 (47.9) \\
+Binary & -- & -- & BFlat384, r=320 (31.0) \\
+Binary-raw & -- & -- & BFlat384, r=160 (31.0) \\
+\bottomrule
+\end{tabular}

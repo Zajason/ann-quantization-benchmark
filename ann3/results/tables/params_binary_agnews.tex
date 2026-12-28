@@ -1,0 +1,16 @@
+% fixed: centering=mean, re-rank depth=80 | largest QPS std: 0.8% of the median
+\begin{tabular}{llrrrrrrr}
+\toprule
+Parameter & Value & Recall & QPS & p50 & p95 & p99 & Build (s) & MiB \\
+\midrule
+centering & mean & 0.891 & 631 & 2.03 & 2.16 & 2.36 & 0.303 & 31.0 \\
+ & none & 0.893 & 627 & 2.03 & 2.14 & 2.33 & 0.133 & 31.0 \\
+\midrule
+re-rank depth & 0 & 0.482 & 645 & 1.95 & 2.06 & 2.24 & 0.303 & 31.0 \\
+ & 20 & 0.653 & 640 & 1.99 & 2.13 & 2.31 & 0.303 & 31.0 \\
+ & 40 & 0.795 & 640 & 2.00 & 2.11 & 2.29 & 0.303 & 31.0 \\
+ & 80 & 0.891 & 631 & 2.03 & 2.16 & 2.36 & 0.303 & 31.0 \\
+ & 160 & 0.950 & 613 & 2.09 & 2.22 & 2.42 & 0.303 & 31.0 \\
+ & 320 & 0.980 & 578 & 2.20 & 2.32 & 2.49 & 0.303 & 31.0 \\
+\bottomrule
+\end{tabular}
