@@ -10,6 +10,8 @@ Tables, in <results-dir>/:
   equal_recall.csv : QPS of each configuration at recall10 = 0.90 and 0.95, interpolated
                      along its recall/QPS Pareto frontier in every run
   build_table.csv  : build time, index size and peak memory of each index
+  speedup_table.csv: multi-threaded speedup of each configuration in multithread.csv
+                     (skipped if that file does not exist)
 
 Values are medians over the runs. *_std is the sample standard deviation, which is
 empty when there is only one run.
@@ -29,7 +31,7 @@ from matplotlib.ticker import LogLocator, NullFormatter
 
 RESULTS = Path(__file__).parent / "results"
 # Not inputs: our own output tables, and the 1-vs-16-thread measurements.
-SKIP = {"equal_recall.csv", "multithread.csv", "build_table.csv"}
+SKIP = {"equal_recall.csv", "multithread.csv", "build_table.csv", "speedup_table.csv"}
 
 INDEX = ["dataset", "method", "factory", "build_params"]    # one built index
 # One configuration = one index and re-rank depth; its rows differ only in search_params.
@@ -260,6 +262,33 @@ def build_table(df):
                  runs=("run", "size")).reset_index()
 
 
+def speedup_table(results_dir):
+    """Write speedup_table.csv from multithread.csv: one row per KEY, QPS at both thread counts.
+
+    The thread counts are the smallest and largest in the data; they name the columns
+    (qps_1t and qps_16t on the final machine).
+    """
+    src, dst = Path(results_dir) / "multithread.csv", Path(results_dir) / "speedup_table.csv"
+    if not src.exists():
+        print(f"no {src}, skipping {dst.name}")
+        return
+    df = pd.read_csv(src, dtype={"build_params": str, "search_params": str})
+    text = ["build_params", "search_params"]
+    df[text] = df[text].fillna("")      # groupby drops rows whose key is NaN
+    lo, hi = df.threads.min(), df.threads.max()
+    # recall10 is not a key: for GloVe Flat it differs slightly between the thread counts.
+    one, many = (df[df.threads == t].groupby(KEY) for t in (lo, hi))
+    out = pd.DataFrame({
+        "recall10": one.recall10.median(),
+        f"qps_{lo}t": one.qps.median(), f"qps_{hi}t": many.qps.median(),
+        f"qps_{lo}t_std": one.qps.std(), f"qps_{hi}t_std": many.qps.std(),
+        "speedup": many.qps.median() / one.qps.median(),
+        "runs": one.size(),
+    })
+    out.reset_index().to_csv(dst, index=False, float_format="%.4f")
+    print(f"wrote {dst}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--results-dir", type=Path, default=RESULTS,
@@ -275,6 +304,7 @@ def main():
     for table, name in [(equal_recall(df), "equal_recall.csv"), (build_table(df), "build_table.csv")]:
         table.to_csv(args.results_dir / name, index=False, float_format="%.4f")
         print(f"wrote {args.results_dir / name}")
+    speedup_table(args.results_dir)
 
     med = combine(df)
     out = args.results_dir / "plots"
