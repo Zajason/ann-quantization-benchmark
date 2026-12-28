@@ -1,4 +1,4 @@
-"""Owner: B. Scalar quantization, PQ and IVF-PQ, with and without re-ranking.
+"""Scalar quantization, PQ and IVF-PQ, with and without re-ranking.
 
 Grid (d = dimension):
   SQ      : 'SQfp16', 'SQ8', 'SQ4'

@@ -1,4 +1,4 @@
-"""Owner: C. RaBitQ (flat and IVF) and binary (sign-bit) quantization, with and without re-ranking.
+"""RaBitQ (flat and IVF) and binary (sign-bit) quantization, with and without re-ranking.
 
 Grid (from the team plan):
   RaBitQ      : factory 'RR{d},RaBitQ' (1 bit/dim), query bits qb in {4, 8}

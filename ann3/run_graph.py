@@ -1,4 +1,4 @@
-"""Owner: A. Baselines: exact Flat and HNSW (full-precision vectors)."""
+"""Baselines: exact Flat and HNSW (full-precision vectors)."""
 
 import faiss
 

@@ -1,4 +1,4 @@
-"""Multi-threaded QPS at one recall level (owner: A in the plan; written by C).
+"""Multi-threaded QPS at one recall level.
 
 For each dataset and method, reads the single-thread results in results/
 (graph.csv, sqpq.csv, rabitq_binary.csv) and picks the cheapest configuration

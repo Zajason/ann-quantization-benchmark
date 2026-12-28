@@ -1,4 +1,4 @@
-"""Owner: B. Re-ranking helper shared by run_sqpq.py and run_rabitq_binary.py.
+"""Re-ranking helper shared by run_sqpq.py and run_rabitq_binary.py.
 
 A Reranker fetches `rerank_k` candidates from a compressed index, then
 re-scores them exactly against the full-precision base vectors and keeps the

@@ -1,4 +1,4 @@
-"""Owner: A. Reads the single-thread results/*.csv, combines the repeated runs, draws the figures.
+"""Reads the single-thread results/*.csv, combines the repeated runs, draws the figures.
 
 Figures per dataset, in <results-dir>/plots/:
   recall_qps_*    : recall vs QPS, best configurations (Pareto frontier) of every method

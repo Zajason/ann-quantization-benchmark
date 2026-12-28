@@ -23,18 +23,96 @@ docker run --rm -v "$PWD/data:/data" -v "$PWD/results:/app/results" ann3
 
 Every script takes `--dataset {sift,glove,agnews,random}`, `--subset N`, `--threads` (search, default 1), `--build-threads` (default all cores), `--n-latency N` and `--out`.
 
+## Reproduce the results
+
+Run all commands from `ann3/`. They need only Docker. `--user` makes the new files belong to you, not root.
+
+**a) Build the image, download the datasets and check them.** The download is about 2 GB, and files that are already in `data/` are skipped.
+
+```bash
+docker build -t ann3 .
+mkdir -p data
+docker run --rm --user $(id -u):$(id -g) -v "$PWD/data:/data" ann3 ./download_data.sh
+(cd data && sha256sum -c ../checksums.txt)      # must print OK for all three files
+```
+
+**b) Figures and tables from the CSVs in the repo.** This needs no datasets and no new measurements. `$PWD` is mounted on `/app` because the image does not contain the CSVs. Run `plots.py` first, because `make_tables.py` reads the CSVs it writes. Matplotlib may print a warning about its cache directory, which is harmless.
+
+```bash
+docker run --rm --user $(id -u):$(id -g) -v "$PWD:/app" ann3 python plots.py
+docker run --rm --user $(id -u):$(id -g) -v "$PWD:/app" ann3 python make_tables.py
+```
+
+**c) Short check of the benchmark.** This runs every method once on the first 100,000 SIFT vectors. The results go to a new empty folder, `repro/`, so the final CSVs in `results/` stay untouched.
+
+```bash
+mkdir repro
+docker run --rm --user $(id -u):$(id -g) \
+  -e DATASETS=sift -e SUBSET=100000 -e REPEATS=1 \
+  -v "$PWD/data:/data" -v "$PWD/repro:/app/results" ann3
+wc -l repro/graph.csv repro/sqpq.csv repro/rabitq_binary.csv
+```
+
+Expected line counts, including the header: `graph.csv` 26, `sqpq.csv` 88, `rabitq_binary.csv` 145. Do not run `make_tables.py` on this folder: it needs all three datasets.
+
+**d) Full run.** `run_all.sh`, the default command of the image, measures everything 5 times and takes about 11 hours on the final machine.
+
+> **Warning:** `run_all.sh` first moves all existing `results/*.csv` to `results/old_<date and time>/`.
+
+```bash
+docker run --rm --user $(id -u):$(id -g) \
+  -v "$PWD/data:/data" -v "$PWD/results:/app/results" ann3
+docker run --rm --user $(id -u):$(id -g) \
+  -v "$PWD/data:/data" -v "$PWD/results:/app/results" ann3 python run_multithread.py
+docker run --rm --user $(id -u):$(id -g) -v "$PWD:/app" ann3 python plots.py
+docker run --rm --user $(id -u):$(id -g) -v "$PWD:/app" ann3 python make_tables.py
+```
+
+`run_all.sh` already runs `plots.py` once, but `speedup_table.csv` needs `multithread.csv`, so run `plots.py` again after `run_multithread.py`.
+
+**e) Demo.** `demo.py` builds seven indexes on the first 100,000 SIFT vectors and compares them in one table. It saves the indexes in `data/demo_sift_100000/`, so later runs start faster. It writes nothing to `results/`.
+
+```bash
+docker run --rm --user $(id -u):$(id -g) -v "$PWD/data:/data" ann3 python demo.py
+docker run --rm --user $(id -u):$(id -g) -v "$PWD/data:/data" ann3 \
+  python demo.py --nprobe 4 --rerank 0          # fewer IVF lists, no re-ranking
+```
+
+### Which script makes which output
+
+All paths are in `results/`. "Single-thread CSVs" means `graph.csv`, `sqpq.csv` and `rabitq_binary.csv`.
+
+| Output | Shows | Script | Reads |
+|---|---|---|---|
+| `plots/recall_qps_<dataset>.png` | Recall vs. QPS | `plots.py` | Single-thread CSVs |
+| `plots/recall_p99_<dataset>.png` | Recall vs. p99 latency | `plots.py` | Single-thread CSVs |
+| `plots/rerank_depth_<dataset>.png` | Recall vs. re-ranking depth | `plots.py` | Single-thread CSVs |
+| `plots/memory_recall_<dataset>.png` | Index size vs. best recall | `plots.py` | Single-thread CSVs |
+| `equal_recall.csv` | QPS at recall 0.90 and 0.95 | `plots.py` | Single-thread CSVs |
+| `build_table.csv` | Build time, index size and peak memory | `plots.py` | Single-thread CSVs |
+| `speedup_table.csv` | QPS with 1 and 16 threads, and the speedup | `plots.py` | `multithread.csv` |
+| `tables/*.tex` | LaTeX tables for the report | `make_tables.py` | `equal_recall.csv`, `build_table.csv`, `speedup_table.csv` and the single-thread CSVs |
+
+## Random seeds
+
+- **NumPy:** `default_rng(0)` draws the training sample (at most 200,000 base vectors) and generates the `random` dataset.
+- **FAISS:** we keep the default seeds: 1234 for k-means (IVF and PQ training), 12345 for the HNSW levels and 12345 for the RaBitQ rotation (`RR{d}`).
+
 ## Layout and owners
 
 | File | Owner | Purpose |
 |---|---|---|
-| `common.py` | A | Shared contract (see below) |
-| `Dockerfile`, `requirements.txt`, `download_data.sh` | A | Environment and data |
-| `run_graph.py` | A | Flat and HNSW |
-| `run_sqpq.py` | B | SQ, PQ and IVF-PQ |
-| `rerank.py` | B | Two-stage search: fetch `rerank_k` candidates, then re-score them exactly |
-| `run_rabitq_binary.py` | C | RaBitQ, IVF-RaBitQ, and binary (Hamming) search with re-ranking |
-| `run_all.sh`, `plots.py` | A | Overnight run and figures |
-| `run_multithread.py` | A (written by C) | Multi-threaded QPS at recall 0.95 |
+| `common.py` | Nikolas | Shared contract (see below) |
+| `Dockerfile`, `requirements.txt`, `download_data.sh` | Nikolas | Environment and data |
+| `checksums.txt` | Nikolas | SHA-256 checksums of the three dataset files |
+| `run_graph.py` | Nikolas | Flat and HNSW |
+| `run_sqpq.py` | Konstantinos | SQ, PQ and IVF-PQ |
+| `rerank.py` | Konstantinos | Two-stage search: fetch `rerank_k` candidates, then re-score them exactly |
+| `run_rabitq_binary.py` | Iasonas | RaBitQ, IVF-RaBitQ, and binary (Hamming) search with re-ranking |
+| `run_all.sh`, `plots.py` | Nikolas | Overnight run and figures |
+| `make_tables.py` | Nikolas | LaTeX tables for the report, from the final CSVs |
+| `demo.py` | Nikolas | Live demo: builds a few indexes on part of a dataset and compares them |
+| `run_multithread.py` | Nikolas (written by Iasonas) | Multi-threaded QPS at recall 0.95 |
 | `results/` | — | One CSV per script, plus `plots/` |
 
 ## The shared contract (`common.py`)
@@ -73,11 +151,11 @@ save_row(csv_path, **fields)                     # appends one row
 ## Decisions
 
 - FAISS version: `faiss-cpu==1.16.1` (pip). It includes `IndexRaBitQ` and `IndexIVFRaBitQ`.
-- Final overnight machine: **C's PC**. Intel Core i9-12900K (8 performance cores with hyper-threading plus 8 efficiency cores, 24 threads, 30 MB L3, AVX2 without AVX-512), 31 GB RAM, Ubuntu 26.04, Docker 29.1.3, Python 3.11.18 in the container, faiss 1.16.1 (`OPTIMIZE DD AVX2`). Full details are in `results/machine/`.
+- Final overnight machine: **Iasonas's PC**. Intel Core i9-12900K (8 performance cores with hyper-threading plus 8 efficiency cores, 24 threads, 30 MB L3, AVX2 without AVX-512), 31 GB RAM, NVMe SSD, Ubuntu 26.04, Docker 29.1.3, Python 3.11.18 in the container, faiss 1.16.1 (`OPTIMIZE DD AVX2`). Full details are in `results/machine/`.
   - Search runs on 1 thread (`--threads 1`). The process is not pinned: on an otherwise idle machine, Linux schedules a single busy thread on a performance core (CPUs 0–15). Builds use all 24 threads.
 - Nikolas's laptop results from before the final run are kept in `results/laptop_nikolas/`. `plots.py` reads only the top-level `results/*.csv`, so they are not mixed in with the final numbers.
 
-## Section A: environment, Flat, HNSW
+## Environment, Flat, HNSW (Nikolas)
 
 Needs Docker on Ubuntu (`sudo apt install docker.io`, then `sudo usermod -aG docker $USER` and log in again). From `ann3/`:
 
@@ -97,20 +175,20 @@ python run_graph.py --dataset sift --subset 100000     # first 100k vectors; gro
 
 `run_graph.py` runs Flat, then HNSW for M in {16, 32} × efConstruction in {100, 200}, sweeping efSearch 16–512. It appends rows to `results/graph.csv`, so delete that file before a clean run.
 
-## Section B: SQ, PQ, IVF-PQ, re-ranking
+## SQ, PQ, IVF-PQ, re-ranking (Konstantinos)
 
 ```bash
 python run_sqpq.py --datasets sift glove --subset 100000   # quick test
 python run_sqpq.py --datasets sift glove agnews            # full datasets
 ```
 
-Grid: `SQfp16`, `SQ8`, `SQ4`; `PQ{m}` with m ∈ {d/8, d/4}; `IVF{1024,4096},PQ{d/8}` (nprobe ∈ {1, 4, 16, 64, 256}). m is rounded to the nearest divisor of d, so glove (d=100) uses m = 10 and 25. PQ and IVF-PQ run with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, the same depths as in Section C, and SQ with {0, 20, 40, 80, 160}, because it already reaches recall 0.999 at 160 and is slow; 0 means no re-ranking. Each index is built once and reused for all search settings. Rows are appended to `results/sqpq.csv`, so delete that file before a clean run.
+Grid: `SQfp16`, `SQ8`, `SQ4`; `PQ{m}` with m ∈ {d/8, d/4}; `IVF{1024,4096},PQ{d/8}` (nprobe ∈ {1, 4, 16, 64, 256}). m is rounded to the nearest divisor of d, so glove (d=100) uses m = 10 and 25. PQ and IVF-PQ run with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, the same depths as for RaBitQ and binary quantization, and SQ with {0, 20, 40, 80, 160}, because it already reaches recall 0.999 at 160 and is slow; 0 means no re-ranking. Each index is built once and reused for all search settings. Rows are appended to `results/sqpq.csv`, so delete that file before a clean run.
 
 - `bytes_per_vector` is the **code size** only. It excludes IVF ids, centroids and the float vectors used for re-ranking. `index_mb` is the full serialized index.
 - `build_s` is train + add time. Training uses a random sample of at most 200,000 base vectors (seed 0).
 - `--n-queries` (default 1000) uses the first N test queries, as in the other scripts.
 
-## Section C: RaBitQ and binary quantization
+## RaBitQ and binary quantization (Iasonas)
 
 ```bash
 python run_rabitq_binary.py --dataset sift --subset 100000          # full grid, ~1 min
@@ -120,7 +198,7 @@ python run_rabitq_binary.py --dataset sift --methods binary --rerank-k 0,40   # 
 Grid: `RR{d},RaBitQ` (qb ∈ {4, 8}); `RR{d},IVF{1024,4096},RaBitQ` (nprobe ∈ {1, 4, 16, 64, 256}, qb ∈ {4, 8}); binary sign codes with mean-centering (`Binary`) and without (`Binary-raw`). Every config runs with `rerank_k` ∈ {0, 20, 40, 80, 160, 320}, where 0 means no re-ranking. Each index is built once and reused for all search settings, so the script uses its own loop instead of `common.sweep`. Output goes to `results/rabitq_binary.csv`.
 
 - `bytes_per_vector` is the **code size** only: 24 B for RaBitQ at d=128 (16 B of bits plus 8 B of factors) and d/8 for binary. `index_mb` is the full serialized index.
-- `--n-queries` (default 1000) uses the first N test queries, as the plan specifies.
+- `--n-queries` (default 1000) uses the first N test queries.
 - IVF training uses a random sample of at most 200,000 base vectors (seed 0), the same cap as `run_sqpq.py`.
 - **Rotation:** FAISS's RaBitQ does not rotate the vectors itself; `faiss/impl/RaBitQuantizer.h` says the random rotation must be done externally. The `RR{d}` prefix adds it, for the base vectors and the queries. The factory then returns an `IndexPreTransform`, so `nprobe`, `qb` and `code_size` are on the index inside it, which `inner_index(idx)` in `run_rabitq_binary.py` returns.
 
@@ -148,12 +226,12 @@ Factory strings that work (shown for d=128; without the `RR128` prefix they also
 | Factory | Class | Code size at d=128 | Notes |
 |---|---|---|---|
 | `RR128,RaBitQ` (= `RR128,RaBitQ1`) | `IndexRaBitQ` | 24 B (16 B of bits + 8 B of factors) | default qb=4 |
-| `RR128,RaBitQ2`, `RR128,RaBitQ4`, `RR128,RaBitQ8` | `IndexRaBitQ` | 52 / 84 / 148 B | multi-bit (cut list) |
+| `RR128,RaBitQ2`, `RR128,RaBitQ4`, `RR128,RaBitQ8` | `IndexRaBitQ` | 52 / 84 / 148 B | multi-bit (not used in the benchmark) |
 | `RR128,IVF{nlist},RaBitQ` | `IndexIVFRaBitQ` | 24 B + 8 B id | encodes residuals to the IVF centroid |
-| `RR128,RaBitQfs`, `RR128,IVF{nlist},RaBitQfs` | `...RaBitQFastScan` | 24 B | FastScan (cut list), default qb=8 |
+| `RR128,RaBitQfs`, `RR128,IVF{nlist},RaBitQfs` | `...RaBitQFastScan` | 24 B | FastScan (not used in the benchmark), default qb=8 |
 | `RR128,RaBitQ,Refine(Flat)` | `IndexRefine` | 24 B + 512 B floats | FAISS's built-in re-rank |
 
-The Class column gives the RaBitQ index class; with `RR128`, it is wrapped in an `IndexPreTransform`. `RRot,RaBitQ` fails because `RRot` is not a valid FAISS factory string; the random rotation is `RR{d}`. `RR128,HNSW32,RaBitQ` builds, but it is on the cut list.
+The Class column gives the RaBitQ index class; with `RR128`, it is wrapped in an `IndexPreTransform`. `RRot,RaBitQ` fails because `RRot` is not a valid FAISS factory string; the random rotation is `RR{d}`. `RR128,HNSW32,RaBitQ` builds, but it is not used in the benchmark.
 
 `qb` = bits used to quantize the **query**. `qb=0` keeps the query in float. Set it with `inner_index(idx).qb = 4` (works through `common.measure_search`), or per search with `faiss.RaBitQSearchParameters(qb=...)` / `faiss.IVFRaBitQSearchParameters(nprobe=..., qb=...)`, wrapped in `faiss.SearchParametersPreTransform(index_params=...)`. Both give identical results. `centered` in the search parameters had no effect in our tests.
 
